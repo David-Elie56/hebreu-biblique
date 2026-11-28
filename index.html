@@ -8001,6 +8001,23 @@ async function changeMyPassword(){
     msg.style.color='var(--red)'; msg.textContent="Échec de la mise à jour.";
   }
 }
+
+/*UNLOCK-BEGIN*/
+async function unlockStudent(username){
+  const cur=UNLOCKS[username]||0;
+  const rep=prompt("Débloquer les cours jusqu'au cours n° … pour « "+username+" »\n(26 = Le ה de direction — La particule אִם ; 0 = retirer le déblocage)", cur||26);
+  if(rep===null) return;
+  const n=parseInt(rep,10);
+  if(isNaN(n)||n<0||n>LESSON_TITLES.length){ alert('Numéro de cours invalide (0 à '+LESSON_TITLES.length+').'); return; }
+  // retrouver un éventuel déblocage existant pour le remplacer
+  let id=null; try{ const r0=await gasCall('listEdits',{filter:{kind:'unlock'}}); if(r0&&r0.ok){ const ex=(r0.edits||[]).find(e=>e.kind==='unlock'&&e.targetText===username); if(ex) id=ex.id; } }catch(e){}
+  const edit={targetText:username, kind:'unlock', payload:String(n), authorUsername:SESSION.username, authorRole:SESSION.role, status:n>0?'approved':'rejected', audience:'all'};
+  if(id) edit.id=id;
+  const r=await gasCall('saveEdit',{edit});
+  if(r&&r.ok){ await loadApprovedEdits(); alert(n>0?('✓ '+username+' peut maintenant ouvrir les cours 1 à '+n+'.'):('Déblocage retiré pour '+username+'.')); renderContentOnly(); }
+  else alert("Échec de l'enregistrement : "+((r&&(r.error||r.reason))||'serveur injoignable')+". Vérifiez la connexion au Google Sheet.");
+}
+/*UNLOCK-END*/
 async function resetPwd(username){
   const np = Math.random().toString(36).slice(2,8);
   const r = await gasCall('updateUserFields', {targetUsername:username, fields:{password: np}});
@@ -8022,6 +8039,7 @@ function examBlocks(){
 }
 function isLessonUnlocked(n){
   if(!SESSION || SESSION.role!=='student') return true;
+  if(UNLOCKS[SESSION.username] && n<=UNLOCKS[SESSION.username]) return true; // déblocage accordé par l'enseignant
   const blocks = examBlocks();
   const idx = blocks.findIndex(b=> n>=b.start && n<=b.end);
   if(idx<=0) return true;
@@ -13636,6 +13654,28 @@ async function synFetch(code){
   throw new Error('fichier introuvable : '+tried.join(' ; '));
 }
 /*SYNFETCH-END*/
+
+/*SYNDIAG-BEGIN*/
+async function synDiag(){
+  const out=document.getElementById('synDiagOut'); if(!out) return;
+  const L=[]; const put=t=>{ L.push(t); out.textContent=L.join('\n'); };
+  put('Version de l\'appli : v45');
+  put('Adresse : '+location.href);
+  put('Décompression native : '+(typeof DecompressionStream!=='undefined'?'oui':'non (secours JavaScript utilisé)'));
+  try{ put('Service worker : '+(navigator.serviceWorker&&navigator.serviceWorker.controller?'actif':'inactif')); const ks=await caches.keys(); put('Caches : '+(ks.join(', ')||'aucun')); }catch(e){ put('Caches : indisponible'); }
+  put('Bible chargée : '+(typeof BIB!=='undefined'&&BIB?'oui':'non'+(BIB_ERR?' — erreur : '+BIB_ERR:'')));
+  const code=SYN.b||'Gen';
+  for(const u of ['syntaxe/'+code+'.json.gz',code+'.json.gz']){
+    try{
+      const t0=Date.now(); const r=await fetch(u,{cache:'no-store'}); const buf=new Uint8Array(await r.arrayBuffer());
+      put('• '+u+' → HTTP '+r.status+', '+(r.headers.get('content-type')||'?')+(r.headers.get('content-encoding')?', encodage '+r.headers.get('content-encoding'):'')+', '+buf.length+' octets, début '+Array.from(buf.slice(0,2)).map(x=>x.toString(16)).join(' ')+' ('+(Date.now()-t0)+' ms)');
+    }catch(e){ put('• '+u+' → échec : '+(e&&e.message||e)); }
+  }
+  put('État : '+(SYN.loading?'chargement en cours de '+SYN.loading:'aucun chargement en cours')+(SYN.err?' — erreur : '+SYN.err:''));
+  put('— Envoyez-moi ce texte —');
+}
+function synDiagBox(){ return '<div style="margin-top:10px"><button class="navbtn" onclick="synDiag()">🔍 Diagnostic</button><pre id="synDiagOut" style="white-space:pre-wrap;font-size:11px;margin:8px 0 0;user-select:all"></pre></div>'; }
+/*SYNDIAG-END*/
 async function synLoad(code){
   if(SYN.data[code]||SYN.loading===code) return;
   if(SYN.err&&SYN.errCode===code) return;
@@ -13719,7 +13759,7 @@ function viewBibSyn(){
   const top='<div class="topline"><div><div class="eyebrow">סִינְטַקְסִיס</div><h1>🔬 Bible analysée</h1></div><button class="navbtn" onclick="go(\'bible\')">← Bible</button></div>';
   if(!BIB&&!BIB_GO.bibsyn) return bibGateHTML('bibsyn',top,SYN.b,SYN.c);
   if(typeof bibLoad==='function'&&!BIB&&!BIB_LOADING) bibLoad();
-  if(!BIB) return top+'<div class="card">'+(BIB_ERR?'Erreur : '+esc(BIB_ERR):'Chargement de la Bible…')+'</div>';
+  if(!BIB) return top+'<div class="card">'+(BIB_ERR?'Erreur : '+esc(BIB_ERR):'Chargement de la Bible…')+synDiagBox()+'</div>';
   const bk=BIB.byCode[SYN.b]||BIB.B[0]; SYN.b=bk.c; const nch=bk.ch.length; SYN.c=Math.min(Math.max(SYN.c,1),nch);
   synLoad(SYN.b);
   const sel=(id,opts,cur,fn)=>'<select class="syn-sel" id="'+id+'" onchange="'+fn+'">'+opts+'</select>';
@@ -13735,8 +13775,8 @@ function viewBibSyn(){
    +'<label><input type="checkbox" '+(SYN.multi?'checked':'')+' onchange="SYN.multi=this.checked;SYN.sel=[];SYN.info=null;renderContentOnly();"> sélectionner plusieurs mots</label></div>'
    +'<div class="syn-leg"><span class="lg r-v">Verbe</span><span class="lg r-s">Sujet</span><span class="lg r-o">Objet</span><span class="lg r-p">Prédicat</span><span class="lg r-adv">Circonstant</span><span class="lg r-pp">Compl. prép.</span><span class="lg r-x">autres groupes</span></div></div>';
   const data=SYN.data[SYN.b];
-  if(SYN.err) return h+'<div class="card">⚠️ Impossible de charger l\'analyse : '+esc(SYN.err)+'<br><button class="navbtn" onclick="SYN.err=\'\';renderContentOnly();">↻ Réessayer</button><br><small>Les 39 fichiers .json.gz (Gen.json.gz, Isa.json.gz…) doivent se trouver dans le dossier <b>syntaxe</b> à côté de index.html (ou à côté de index.html directement). L\'application doit être ouverte depuis son adresse web (GitHub Pages), pas depuis un fichier local.</small></div></div>';
-  if(!data) return h+'<div class="card">Chargement de l\'analyse de '+esc(bibTr(bk))+'…</div></div>';
+  if(SYN.err) return h+'<div class="card">⚠️ Impossible de charger l\'analyse : '+esc(SYN.err)+'<br><button class="navbtn" onclick="SYN.err=\'\';renderContentOnly();">↻ Réessayer</button>'+synDiagBox()+'<br><small>Les 39 fichiers .json.gz (Gen.json.gz, Isa.json.gz…) doivent se trouver dans le dossier <b>syntaxe</b> à côté de index.html (ou à côté de index.html directement). L\'application doit être ouverte depuis son adresse web (GitHub Pages), pas depuis un fichier local.</small></div></div>';
+  if(!data) return h+'<div class="card">Chargement de l\'analyse de '+esc(bibTr(bk))+'…'+synDiagBox()+'</div></div>';
   const chap=data[SYN.c-1]||[];
   if(!chap.length) return h+'<div class="card">Aucune donnée pour ce chapitre.</div></div>';
   h+='<div class="syn-hint">'+(SYN.multi?'Touchez plusieurs mots pour analyser l\'ensemble.':'Touchez un mot pour son analyse, ou l\'étiquette d\'un bloc pour analyser le groupe de mots.')+'</div>';
@@ -15369,10 +15409,12 @@ function studentTable(students, context){
     }).join('');
     const actions = context==='teacher'
       ? `<button class="btn-ghost" style="border:1px solid var(--parchment2);font-size:11px;padding:5px 10px;" onclick="go('studentrecover',{recoverUser:'${u}'})">Récupérer</button>
+         <button class="btn-ghost" style="border:1px solid var(--parchment2);font-size:11px;padding:5px 10px;" onclick="unlockStudent('${u}')">🔓 Débloquer${UNLOCKS[u]?' (≤'+UNLOCKS[u]+')':''}</button>
          <button class="btn-ghost" style="border:1px solid var(--parchment2);font-size:11px;padding:5px 10px;" onclick="removeStudentFromMyClass('${u}')">Retirer de ma classe</button>
          <button class="btn-ghost" style="border:1px solid var(--parchment2);font-size:11px;padding:5px 10px;color:var(--red);" onclick="requestDeleteStudent('${u}')">Demander la suppression</button>`
       : `<button class="btn-ghost" style="border:1px solid var(--parchment2);font-size:11px;padding:5px 10px;" onclick="resetPwd('${u}')">Réinit. mdp</button>
          <button class="btn-ghost" style="border:1px solid var(--parchment2);font-size:11px;padding:5px 10px;" onclick="go('studentrecover',{recoverUser:'${u}'})">Récupérer</button>
+         <button class="btn-ghost" style="border:1px solid var(--parchment2);font-size:11px;padding:5px 10px;" onclick="unlockStudent('${u}')">🔓 Débloquer${UNLOCKS[u]?' (≤'+UNLOCKS[u]+')':''}</button>
          <button class="btn-ghost" style="border:1px solid var(--parchment2);font-size:11px;padding:5px 10px;color:var(--red);" onclick="adminDeleteStudent('${u}')">Supprimer</button>`;
     return `<tr>
       <td>${esc(rec.name)}</td><td>${esc(u)}</td>
@@ -15849,6 +15891,7 @@ function render(){
 /* =========================================================================
    MODIFICATIONS APPROUVÉES (couleur / prononciation / notes de cours)
    ========================================================================= */
+let UNLOCKS = {};
 let COLOR_OVERRIDES = {};
 let AUDIO_OVERRIDES = {};
 let TEXT_OVERRIDES = {};
@@ -15862,8 +15905,9 @@ function isAudienceVisibleToMe(audience){
 }
 async function loadApprovedEdits(){
   const r = await gasCall('listEdits', {filter:{status:'approved'}});
-  COLOR_OVERRIDES = {}; AUDIO_OVERRIDES = {}; TEXT_OVERRIDES = {}; LESSON_NOTES = {}; BLOCK_COMMENTS = {};
+  COLOR_OVERRIDES = {}; AUDIO_OVERRIDES = {}; TEXT_OVERRIDES = {}; LESSON_NOTES = {}; BLOCK_COMMENTS = {}; UNLOCKS = {};
   if(!r || !r.ok || !r.edits) return;
+  r.edits.forEach(e=>{ if(e.kind==='unlock'){ const n=parseInt(e.payload,10); if(n>0) UNLOCKS[e.targetText]=Math.max(UNLOCKS[e.targetText]||0,n); } });
   r.edits.filter(e=>isAudienceVisibleToMe(e.audience)).forEach(e=>{
     if(e.kind==='color'){ COLOR_OVERRIDES[e.targetText] = e.payload; }
     else if(e.kind==='audio'){ AUDIO_OVERRIDES[e.targetText] = e.payload; }
@@ -16715,6 +16759,6 @@ function dismissDageshNotice(){
 </script>
 <button id="tonicBtn" type="button" onclick="cycleTonicMode()" title="Afficher l'accent tonique au-dessus de la syllabe accentuée" style="position:fixed;right:6px;bottom:22px;z-index:6;font:11px Inter,sans-serif;padding:5px 9px;border-radius:14px;border:1px solid #c9b48a;background:#fbf4e6;color:#5a4a2a;cursor:pointer;opacity:.92;"></button>
 <script>try{document.getElementById('tonicBtn').innerHTML=tonicBtnLabel();}catch(e){}</script>
-<div id="verTag" style="position:fixed;right:6px;bottom:4px;font:10px Inter,sans-serif;color:#999;opacity:.7;pointer-events:none;z-index:5;">version 01-11-2026 · Bible + dictionnaire</div>
+<div id="verTag" style="position:fixed;right:6px;bottom:4px;font:10px Inter,sans-serif;color:#999;opacity:.7;pointer-events:none;z-index:5;">version 01-11-2026 · Bible + dictionnaire · v45</div>
 </body>
 </html>
