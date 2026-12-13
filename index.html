@@ -11638,7 +11638,9 @@ function answerSerie(k){
   if(!SERIE || SERIE.answered) return;
   SERIE.answered = true; SERIE.asked++;
   const q = SERIE.cur, e = q.e, v = VOCAB[e.i];
+  const flagged = !!q.flag;            // case « mot difficile » cochée avant de répondre
   const ok = q.opts[k]===e.i;
+  const cb = document.getElementById('serieflag'); if(cb) cb.disabled = true;
   const srs = PROGRESS.vocabSrs = PROGRESS.vocabSrs || {};
   const st = srs[v.heb] = srs[v.heb] || {miss:0, seen:0};
   st.seen++;
@@ -11646,7 +11648,7 @@ function answerSerie(k){
     const el = document.getElementById('sopt'+j); if(!el) return;
     if(oi===e.i) el.classList.add('correct'); else if(j===k) el.classList.add('wrong');
   });
-  if(ok){
+  if(ok && !flagged){
     if(e.stage===-1){ SERIE.firstOK++; SERIE.done++; }
     else if(e.stage+1 >= SERIE_GAPS.length){ SERIE.done++; }
     else { serieReinsert(e.i, e.stage+1); }
@@ -11656,7 +11658,10 @@ function answerSerie(k){
   }
   const msg = document.getElementById('seriemsg') || {};
   const nxt = document.getElementById('serienext');
-  if(ok){
+  if(ok && flagged){
+    msg.innerHTML = '✓ Correct, mais mot marqué difficile : <b>'+v.fr+'</b> <span class="heb">'+v.heb+'</span> ('+v.tr+') — il reviendra comme un mot raté.'+serieRootHTML(e.i);
+    if(nxt) nxt.style.display='inline-block';
+  } else if(ok){
     msg.textContent = '✓ Correct !';
     setTimeout(serieNext, 800);
   } else {
@@ -11707,6 +11712,10 @@ function serieReinsert(i, stage){
   const pos = Math.min(SERIE_GAPS[stage], SERIE.queue.length);
   SERIE.queue.splice(pos, 0, {i, stage});
 }
+function serieFlag(cb){
+  if(!SERIE || SERIE.answered){ cb.checked = !!(SERIE && SERIE.cur && SERIE.cur.flag); return; }
+  SERIE.cur.flag = cb.checked;
+}
 function serieNext(){
   if(!SERIE || !SERIE.answered) return;
   SERIE.answered = false;
@@ -11751,7 +11760,7 @@ function viewVocabSerie(){
       <button class="navbtn" onclick="go('vocabquiz')">Quiz de 10 questions</button></div>
     <div class="card">
       <h3><span class="en">Comment ça marche</span>Un mot raté revient jusqu'à être acquis</h3>
-      <p>Chaque série pose les ${SERIE_SIZE} mots en QCM (hébreu ⇄ français). Quand un mot est <b>raté</b>, il réapparaît <b>2 mots plus loin</b>, encore <b>2 mots plus loin</b>, puis <b>5 mots plus loin</b>, puis <b>10 mots plus loin</b>. Une erreur à n'importe quelle étape <b>recommence</b> toute cette suite pour ce mot. La série se termine quand tous les mots ont franchi ces étapes. Le score compte les mots réussis du premier coup. À la fin, les mots en échec vous sont proposés en quiz de révision ; si vous refusez, une nouvelle série démarre, jusqu'à connaître tout le vocabulaire.</p>
+      <p>Chaque série pose les ${SERIE_SIZE} mots en QCM (hébreu ⇄ français). Quand un mot est <b>raté</b>, il réapparaît <b>2 mots plus loin</b>, encore <b>2 mots plus loin</b>, puis <b>5 mots plus loin</b>, puis <b>10 mots plus loin</b>. Une erreur à n'importe quelle étape <b>recommence</b> toute cette suite pour ce mot. Vous pouvez aussi cocher « Ce mot me pose problème » <b>avant de répondre</b> : le mot est alors traité comme un mot raté, même si vous répondez juste. La série se termine quand tous les mots ont franchi ces étapes. Le score compte les mots réussis du premier coup. À la fin, les mots en échec vous sont proposés en quiz de révision ; si vous refusez, une nouvelle série démarre, jusqu'à connaître tout le vocabulaire.</p>
       <div class="exlist">
         ${tile('Diff','Mes mots les plus difficiles','Les '+SERIE_SIZE+' mots que vous ratez le plus (puis ceux jamais vus).')}
         ${tile('Alea','Série aléatoire','Tirage de '+SERIE_SIZE+' mots sur les '+VOCAB.length+' du vocabulaire.')}
@@ -11790,6 +11799,7 @@ function viewVocabSerie(){
     <button class="navbtn" onclick="serieQuit()">Quitter</button></div>
   <div class="progressbar"><div style="width:${SERIE.done/SERIE.total*100}%"></div></div>
   <div class="qbox">
+    <label style="display:flex;justify-content:flex-end;align-items:center;gap:6px;font-size:13px;color:var(--text-soft);cursor:pointer"><input type="checkbox" id="serieflag" onchange="serieFlag(this)" ${q.flag?'checked':''}> Ce mot me pose problème</label>
     ${retry}
     <div class="qprompt">${promptHeb ? `<span class="heb">${v.heb}</span><div class="fr">${v.tr}</div>` : `<div class="fr">${v.fr}</div>`}</div>
     <div class="optiongrid">${opts}</div>
@@ -18250,21 +18260,22 @@ function srSk(x){return Array.from(x||'').filter(c=>c>='א'&&c<='ת').join('')}
 function srRoot(it){const w=srSk(it[0].split(' / ')[0]);for(const r of D.ROOTS)if(srSk(r[0])===w)return r[1];for(const r of D.NROOTS)if(srSk(r[0])===w)return r[1];return null}
 function srStart(list){const idx=list||sh(D.VOC.map((_,i)=>i));VC.sr={q:idx.map(i=>({i,st:-1})),first:0,done:0,asked:0,missed:{},ans:false,cur:null,total:idx.length,fin:false,rev:!!list};srDraw();render()}
 function srDraw(){const S=VC.sr;const e=S.q.shift();if(!e){S.fin=true;S.cur=null;return}const it=D.VOC[e.i];const pool=D.VOC.map((_,j)=>j).filter(j=>j!==e.i&&D.VOC[j][2]!==it[2]);const opts=sh(sh(pool).slice(0,3).concat([e.i]));S.cur={e,dir:Math.random()<.5?'h2f':'f2h',opts}}
-function srAns(k){const S=VC.sr;if(S.ans)return;S.ans=true;S.asked++;const q=S.cur,e=q.e,it=D.VOC[e.i];const ok=q.opts[k]===e.i;
+function srAns(k){const S=VC.sr;if(S.ans)return;S.ans=true;S.asked++;const q=S.cur,e=q.e,it=D.VOC[e.i];const fl=!!q.flag;const ok=q.opts[k]===e.i;const cb=$('#srflag');if(cb)cb.disabled=true;
  document.querySelectorAll('#app .opt').forEach((x,j)=>{x.disabled=true;if(q.opts[j]===e.i)x.classList.add('good');else if(j===k)x.classList.add('bad')});
  const put=(st)=>{const pos=Math.min(SR_GAPS[st],S.q.length);S.q.splice(pos,0,{i:e.i,st})};
- if(ok){if(e.st===-1){S.first++;S.done++}else if(e.st+1>=SR_GAPS.length)S.done++;else put(e.st+1)}else{S.missed[e.i]=(S.missed[e.i]||0)+1;put(0)}
+ if(ok&&!fl){if(e.st===-1){S.first++;S.done++}else if(e.st+1>=SR_GAPS.length)S.done++;else put(e.st+1)}else{S.missed[e.i]=(S.missed[e.i]||0)+1;put(0)}
  const f=$('#vfb');
- if(ok){f.innerHTML='<div class=ans>✓ Correct !<\/div>';setTimeout(srNext,800)}
- else{const r=srRoot(it);f.innerHTML='<div class=ans>✗ <span class=hb>'+it[0]+'<\/span> = <b>'+it[2]+'<\/b> <span class=sm>('+it[1]+')<\/span><br>'+(r?'Racine : <span class=hb>'+r+'<\/span>':'<span class=sm>Racine : non indiquée dans le cours ni dans Sander.<\/span>')+'<br><span class=sm>Le mot reviendra.<\/span><br><button class=btn onclick="srNext()">Suivant ➜<\/button><\/div>'}}
+ if(ok&&!fl){f.innerHTML='<div class=ans>✓ Correct !<\/div>';setTimeout(srNext,800)}
+ else{const r=srRoot(it);f.innerHTML='<div class=ans>'+(ok?'✓ Correct, mais mot marqué difficile :':'✗')+' <span class=hb>'+it[0]+'<\/span> = <b>'+it[2]+'<\/b> <span class=sm>('+it[1]+')<\/span><br>'+(r?'Racine : <span class=hb>'+r+'<\/span>':'<span class=sm>Racine : non indiquée dans le cours ni dans Sander.<\/span>')+'<br><span class=sm>Le mot reviendra.<\/span><br><button class=btn onclick="srNext()">Suivant ➜<\/button><\/div>'}}
+function srFlag(cb){const S=VC.sr;if(!S||S.ans){cb.checked=!!(S&&S.cur&&S.cur.flag);return}S.cur.flag=cb.checked}
 function srNext(){const S=VC.sr;if(!S||!S.ans)return;S.ans=false;srDraw();render()}
 function vSerie(){const S=VC.sr;
- if(!S)return `<div class=card><h2>Série avec répétition espacée<\/h2><p>Tout le vocabulaire (${D.VOC.length} mots) en QCM. Un mot <b>raté<\/b> revient <b>2 mots plus loin<\/b>, encore <b>2 mots plus loin<\/b>, puis <b>5<\/b>, puis <b>10 mots plus loin<\/b> ; une erreur à une étape recommence toute la suite. À la fin, tu peux réviser les mots en échec. Après chaque erreur, la racine du mot s'affiche quand elle est connue.<\/p><button class=btn onclick="srStart()">Démarrer la série<\/button><\/div>`;
+ if(!S)return `<div class=card><h2>Série avec répétition espacée<\/h2><p>Tout le vocabulaire (${D.VOC.length} mots) en QCM. Un mot <b>raté<\/b> revient <b>2 mots plus loin<\/b>, encore <b>2 mots plus loin<\/b>, puis <b>5<\/b>, puis <b>10 mots plus loin<\/b> ; une erreur à une étape recommence toute la suite. À la fin, tu peux réviser les mots en échec. Tu peux cocher « Ce mot me pose problème » <b>avant de répondre<\/b> : il sera traité comme un mot raté. Après chaque erreur, la racine du mot s'affiche quand elle est connue.<\/p><button class=btn onclick="srStart()">Démarrer la série<\/button><\/div>`;
  if(S.fin){const mk=Object.keys(S.missed).map(Number);
   return `<div class=card><h2>${S.rev?'Révision terminée':'Série terminée'}<\/h2><p><b>${S.first}/${S.total}<\/b> réussis du premier coup (${Math.round(S.first/S.total*100)} %) · ${S.asked} questions.<\/p>
   ${mk.length?`<p>Mots en échec :<\/p>${mk.map(i=>`<div><span class=hb>${D.VOC[i][0]}<\/span> — ${D.VOC[i][2]} <span class=sm>(${S.missed[i]} erreur${S.missed[i]>1?'s':''})<\/span><\/div>`).join('')}<p><button class=btn onclick="srStart(sh(${JSON.stringify(mk)}))">Réviser ces ${mk.length} mot${mk.length>1?'s':''} (quiz)<\/button>`:'<p>Aucune erreur : série parfaite !<\/p><p>'}<button class="btn s" onclick="srStart()">Nouvelle série<\/button><\/p><\/div>`}
  const q=S.cur,it=D.VOC[q.e.i],h=q.dir==='h2f';
- return `<div class=card><p class=sm>Acquis ${S.done}/${S.total} · en attente ${S.q.length} · du premier coup ${S.first}<\/p>${q.e.st>=0?`<p class=sm>↻ Mot à revoir — étape ${q.e.st+1}/${SR_GAPS.length}<\/p>`:''}${h?`<div class="q hb">${it[0]}<\/div>`:`<div class=q style="font-size:28px">${it[2]}<\/div>`}${q.opts.map((j,k)=>`<button class="opt ${h?'':'hb'}" style="${h?'font-size:17px':''}" onclick="srAns(${k})">${h?D.VOC[j][2]:D.VOC[j][0]}<\/button>`).join('')}<div id=vfb><\/div><\/div>`}
+ return `<div class=card><label class=sm style="display:flex;justify-content:flex-end;gap:6px;cursor:pointer"><input type=checkbox id=srflag onchange="srFlag(this)" ${q.flag?'checked':''}> Ce mot me pose problème<\/label><p class=sm>Acquis ${S.done}/${S.total} · en attente ${S.q.length} · du premier coup ${S.first}<\/p>${q.e.st>=0?`<p class=sm>↻ Mot à revoir — étape ${q.e.st+1}/${SR_GAPS.length}<\/p>`:''}${h?`<div class="q hb">${it[0]}<\/div>`:`<div class=q style="font-size:28px">${it[2]}<\/div>`}${q.opts.map((j,k)=>`<button class="opt ${h?'':'hb'}" style="${h?'font-size:17px':''}" onclick="srAns(${k})">${h?D.VOC[j][2]:D.VOC[j][0]}<\/button>`).join('')}<div id=vfb><\/div><\/div>`}
 function vVoc(){let b='';const m=VC.mode;
  if(m==='cartes'){if(!VC.card)VC.card=D.VOC[Math.floor(Math.random()*D.VOC.length)];const c=VC.card;
   b=`<div class=card style="text-align:center"><div class="q hb">${c[0]}<\/div><div>${VC.flip?`<b>${c[2]}<\/b><div class=sm>${c[1]}<\/div>`:'<span class=sm>Dis le sens, puis retourne la carte<\/span>'}<\/div><button class=btn onclick="say(${esc(JSON.stringify(c[0].split(' / ')[0])).replace(/"/g,'&quot;')})">🔊<\/button><button class="btn s" onclick="VC.flip=!VC.flip;render()">↻ Retourner<\/button><button class=btn onclick="VC.card=null;VC.flip=false;render()">➜ Suivante<\/button><\/div>`;}
